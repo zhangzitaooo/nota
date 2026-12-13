@@ -44,6 +44,8 @@ jobs:
         run: npm ci --no-audit --no-fund --prefer-offline
       - name: Check reading, downloads and persistence
         run: node --test tests/reading-flow.test.mjs tests/workbench.test.mjs tests/conversations.test.mjs tests/paper-download.test.mjs tests/usage.test.mjs tests/nota-relay.test.mjs tests/nota-gateway.test.mjs
+      - name: Verify translation and worker cleanup before packaging
+        run: node --test tests/translation.test.mjs
       - name: Build x64 installer with local PDF runtime
         run: npm run build:win
       - name: Run PDF tests against the embedded interpreter

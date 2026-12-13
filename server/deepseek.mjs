@@ -79,6 +79,18 @@ export class DeepSeekRuntime {
     });
     return { sessionId, done };
   }
-  close() { this.client?.close(); this.client = null;this.connection?.close();this.connection=null; }
-  async shutdown() { try { await this.client?.request('shutdown', {}, 10000); } finally { await this.connection?.flush();this.close(); } }
+  close() {
+    if (this.client) this.stopped = this.client.close();
+    this.client = null;
+    this.connection?.close();
+    this.connection = null;
+    return this.stopped;
+  }
+  async shutdown() {
+    try { await this.client?.request('shutdown', {}, 10000); }
+    finally {
+      try { await this.connection?.flush(); }
+      finally { await this.close(); }
+    }
+  }
 }

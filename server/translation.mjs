@@ -13,8 +13,8 @@ import {
   renameSync,
   appendFileSync,
   mkdirSync,
-  rmSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 export function segmentsFor(paper) {
@@ -296,7 +296,15 @@ class DeepSeekTranslator {
       catch { throw Error('翻译响应不完整，请重试翻译'); }
       if (!data || Array.isArray(data) || Object.keys(data).length !== batch.length || batch.some(s => typeof data[s.id] !== 'string' || !data[s.id].trim())) throw Error('翻译缺段或响应格式无效');
       applicationOutcome='completed';return { data, threadId: run.sessionId, model: this.config.model };
-    } finally { await runtime.shutdown().catch(() => {});recordApplicationOutcome(this.dataDir,operationId,applicationOutcome); this.runtimes.delete(runtime); rmSync(home, { recursive: true, force: true }); }
+    } finally {
+      await runtime.shutdown().catch(() => {});
+      recordApplicationOutcome(this.dataDir, operationId, applicationOutcome);
+      this.runtimes.delete(runtime);
+      // Antivirus and file indexing may briefly hold files after Windows
+      // releases the process. Do not discard a complete, validated translation.
+      try { await rm(home, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); }
+      catch (error) { console.warn("Temporary translation directory cleanup failed:", error.code); }
+    }
   }
   close() { for (const runtime of this.runtimes) runtime.close(); }
 }

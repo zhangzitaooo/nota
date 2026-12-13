@@ -5,6 +5,9 @@ export class JsonlClient {
   constructor(command, args, options = {}) {
     this.pending = new Map(); this.seq = 0; this.closed = false;
     this.proc = spawn(command, args, { windowsHide: true, cwd: options.cwd, env: options.env || process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    // kill() only requests termination. On Windows the working directory
+    // remains locked until the child and its standard streams are closed.
+    this.finished = new Promise(resolve => this.proc.once('close', resolve));
     this.proc.stdin.on('error', () => {});
     this.proc.stderr.on('data', () => {}); // Never echo credentials or arbitrary runtime output.
     createInterface({ input: this.proc.stdout }).on('line', line => {
@@ -30,5 +33,8 @@ export class JsonlClient {
       this.send(control ? { type: 'control_request', request_id: id, request: { subtype: method, ...params } } : { id, method, params });
     });
   }
-  close() { this.proc.kill(); }
+  close() {
+    if (!this.closed && !this.proc.killed) this.proc.kill();
+    return this.finished;
+  }
 }

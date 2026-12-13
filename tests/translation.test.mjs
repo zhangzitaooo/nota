@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {mkdtempSync,mkdirSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createTranslations} from '../server/translation.mjs';
@@ -32,9 +32,10 @@ test('managed translation batches fit the output cap, preserve every anchor and 
  const translations=createTranslations(resolve('server'),papers,()=>{},()=>'builtin',dir);
  try{
   translations.start(paper);
-  for(let i=0;i<400&&translations.active;i++)await new Promise(r=>setTimeout(r,50));
+  for(let i=0;i<750&&translations.active;i++)await new Promise(r=>setTimeout(r,50));
   const result=translations.get(paper);
   assert.equal(result.status,'completed',result.error);assert.equal(result.completed,65);assert.equal(result.total,65);
+  assert.deepEqual(readdirSync(join(dir,'translation-runtime')), [], 'No active worker or stale per-batch directory');
   assert.equal(new Set(requests.flatMap(r=>r.batch.map(s=>s.id))).size,65);
   assert(requests.length>=4);
   for(const r of requests){assert(r.batch.length<=30);assert(r.batch.reduce((n,s)=>n+s.source.length,0)<=5000);assert.equal(r.effort,'disabled');assert.equal(r.maxTokens,8192);assert(!r.tools?.length);}
