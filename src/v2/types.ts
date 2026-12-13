@@ -73,7 +73,7 @@ export function quoteText(anchor: Anchor) {
   return text;
 }
 export interface Annotation extends Anchor {
-  replies?: { id: string; author: "user"; body: string; savedAt: string }[];
+  replies?: { id: string; author: "user" | "agent"; provider?: Provider; body: string; savedAt: string }[];
   annotationId: string;
   conversationId?: string;
   messageId?: string;
@@ -83,6 +83,7 @@ export interface Annotation extends Anchor {
   kind?: "comment" | "highlight";
   savedAt: string;
 }
+export const providerNames = { builtin: "Nota Agent", codex: "Codex", claude: "Claude Code", workbuddy: "WorkBuddy" };
 export type Provider = "builtin" | "codex" | "claude" | "workbuddy";
 export interface ModelOption {
   id: string; name: string; default: boolean; defaultEffort: string | null;
@@ -137,6 +138,7 @@ export interface ImportJob {
   batches: { status: string; pages: number[] }[];
 }
 export interface LibraryPaper {
+  translatedTitle?: string;
   id: string;
   title: string;
   fileName?: string;
@@ -160,7 +162,7 @@ export interface Snapshot {
   library: LibraryPaper[];
   annotations: Annotation[];
   messages: Message[];
-  requests?: { requestId: string; status: string }[];
+  requests?: { requestId: string; status: string; replyTo?: string }[];
   threadId: string | null;
   connection: "disconnected" | "connecting" | "connected";
   busy: boolean;
@@ -180,4 +182,5 @@ export interface ReadingPosition {
   viewportOffset: number;
   mode: ReadingMode;
   atTop?: boolean;
+  language?: "en" | "zh";
 }

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { RefObject } from "react";
-import { Icon } from "./Icon";
 
 export function CommentPopover({ reader, target, value, saving, error, onChange, onSave, onClose }: {
   reader: RefObject<HTMLElement>; target: Range; value: string; saving: boolean; error: string;
@@ -58,7 +57,7 @@ export function CommentPopover({ reader, target, value, saving, error, onChange,
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
         }} />
-      <button type="submit" className="comment-save" aria-label="保存批注" title="保存批注" disabled={saving || !value.trim()}><Icon name="arrow" size={14} /></button>
+      <button type="submit" className="comment-save" aria-label="保存批注" title="保存批注" disabled={saving || !value.trim()}>保存</button>
       {error && <div className="comment-error" role="alert">{error}</div>}
     </form>
   </div>, document.body);

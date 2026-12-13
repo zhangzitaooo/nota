@@ -1,3 +1,6 @@
+import { pageSelection } from "./page-selection.mjs";
+import { createSearch } from "./discovery.mjs";
+import { createReaderStream } from "./reader-stream.mjs";
 import {createQuestionQuota} from './question-quota.mjs';
 import {recordUsage,nativeUsage,gatewayUsage,readUsage,usageReport,recordCodexUsage,finishNativeUsage} from './usage.mjs';
 import {builtinConnection} from './agent-config.mjs';
@@ -106,7 +109,7 @@ for (const r of state.requests)
   if (r.status === "running") r.status = "interrupted";
 let paper = state.paper || fixture;
 state.paper = paper;
-const clients = new Set();
+
 let child = null,
   sequence = 0,
   pending = new Map(),
@@ -128,20 +131,26 @@ const view = () => {
     translation: translations.get(paper),
     translationActive: translations.active,
     importJob: importer.job,
-    library: importer.library().map((p) => {
-      const t = translations.get(p);
-      const saved = readingPositions[p.id];
-      return { ...p, lastReadAt: readingHistory[p.id] || null,
-        readingPosition: saved?.documentVersion === p.version ? saved : null,
-        translation: t ? { status: t.status, completed: t.completed, total: t.total } : null };
-    }).sort((a, b) => (b.lastReadAt || b.importedAt).localeCompare(a.lastReadAt || a.importedAt)) ,
+    library: library(),
   };
 };
-const broadcast = () => {
-  persist();
-  const s = `data: ${JSON.stringify(view())}\n\n`;
-  for (const c of clients) c.write(s);
-};
+function library() {
+  return importer.library().map(({ titleBlock, ...p }) => {
+    const saved = readingPositions[p.id];
+    const { translation, translatedTitle } = translations.summary(p, titleBlock);
+    return { ...p, translatedTitle, translation, lastReadAt: readingHistory[p.id] || null,
+      readingPosition: saved?.documentVersion === p.version ? saved : null };
+  }).sort((a, b) => (b.lastReadAt || b.importedAt).localeCompare(a.lastReadAt || a.importedAt));
+}
+// Do not hydrate a hidden reader, discussion or full translation on the library screen.
+const libraryView = () => ({
+  settings, paper: fixture, translation: null, translationActive: translations.active,
+  importJob: importer.job, library: library(), busy: state.busy, connection: state.connection,
+  error: state.error, annotations: [], conversations: [], messages: [], threadId: null,
+  activeConversationId: "",
+});
+const updates = createReaderStream({ view, libraryView, persist });
+const broadcast = updates.broadcast;
 const event = (type, details = {}) => {
   const e = { at: new Date().toISOString(), type, ...details };
   state.events.push(e);
@@ -218,7 +227,7 @@ async function incoming(m) {
     msg.text += p.delta;
     state.stats.deltas++;
     event("message.delta", { itemId: p.itemId, chars: p.delta.length });
-    broadcast();
+    updates.stream(state);
   }
   if (m.method === "item/completed" && p.item?.type === "agentMessage") {
     const item = p.item;
@@ -236,8 +245,8 @@ async function incoming(m) {
     state.busy = false;
     state.activeTurn = null; state.activity = null; approvals.cancel();
     const req = state.requests.findLast((r) => r.status === "running");
-    if (req) {req.status = p.turn.status;finishNativeUsage(dataDir,{provider:"codex",operationId:req.requestId,paperId:req.paperId,purpose:"chat",model:req.model,status:p.turn.status});}
-    recordAgentTurn(state);
+    if (req && req.status !== "cancelled") {req.status = p.turn.status;finishNativeUsage(dataDir,{provider:"codex",operationId:req.requestId,paperId:req.paperId,purpose:"chat",model:req.model,status:p.turn.status});}
+    recordAgentTurn(state, req);
     state.error = p.turn.error?.message || null;
     if (
       !state.error &&
@@ -273,7 +282,7 @@ async function connect(config = activeConversation()) {
         if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') {
           let msg = state.messages.find(m => m.id === stream.id);
           if (!msg) { msg = bindAnswer(state, { id: stream.id, role: 'assistant', text: '', complete: false }, req.requestId); state.messages.push(msg); }
-          msg.text += frame.chunk.text; state.stats.deltas++; broadcast();
+          msg.text += frame.chunk.text; state.stats.deltas++; updates.stream(state);
         }
         if (frame.type === 'end') {
           if (frame.outcome.kind === 'abandoned' || frame.outcome.eventType === 'assistant/attempt') state.messages = activeConversation().messages = state.messages.filter(m => m.id !== stream.id);
@@ -461,6 +470,14 @@ async function ask(body) {
   if (!paper.parser) throw Error("Import a PDF first");
   if (body.paperId !== paper.id || body.documentVersion !== paper.version)
     throw Error("Paper changed");
+  if (body.replyTo !== undefined) {
+    const note = state.annotations.find(n => n.annotationId === body.replyTo);
+    if (!note) throw Error("找不到这条批注");
+    const thread = [note.body, ...(note.replies || []).slice(-4).map(r => (r.author === "agent" ? "助手" : "我") + "：" + r.body)]
+      .filter(Boolean).join("\n").slice(-5600);
+    body = { ...validateAnchor(note, paper, translations.get(paper)), clientMessageId: body.clientMessageId, replyTo: note.annotationId,
+      question: "请结合选中的原文，简短回复我的批注，注明原文依据和不确定之处。\n" + (thread || "请帮我解释这处高亮。") };
+  }
   const block = paper.blocks.find((b) => b.id === body.blockId);
   if (body.additionalAnchors !== undefined && (!body.blockId || !Array.isArray(body.additionalAnchors)))
     throw Error("引用选文格式无效");
@@ -489,6 +506,7 @@ async function ask(body) {
       ...(typeof body.clientMessageId === "string" && /^[0-9a-f-]{36}$/i.test(body.clientMessageId) ? { requestId: body.clientMessageId } : {}),
       annotationId: randomUUID(),
       question: body.question.trim(),
+      replyTo: body.replyTo,
       provider: selectedProvider(),
       model: activeConversation().model || null, effort: activeConversation().effort || null,
       saveToAnnotation: false,
@@ -497,8 +515,7 @@ async function ask(body) {
     const conversation = state.conversations.find(c => c.id === state.activeConversationId);
     if (!conversation.titleEdited && !state.messages.some(m => m.role === "user")) conversation.title = topicTitle(req.question);
     conversation.updatedAt = new Date().toISOString();
-    conversation.draft = "";
-    conversation.draftExcerpts = [];
+    if (!req.replyTo) { conversation.draft = ""; conversation.draftExcerpts = []; }
     state.requests.push(req);
     state.messages.push({
       id: req.requestId,
@@ -561,7 +578,7 @@ async function ask(body) {
         const answered = state.messages.some(m => m.requestId === req.requestId && m.role === 'assistant' && m.phase === 'final_answer' && m.complete && m.text?.trim());
         if (!answered) throw Error('Agent 未返回回答，请重试');
         req.status = 'completed';
-        recordAgentTurn(state);
+        recordAgentTurn(state, req);
       }).catch(e => {
         if (req.status !== 'cancelled') { req.status = 'failed'; state.error = e.message; }
       }).finally(async () => {
@@ -591,14 +608,15 @@ async function ask(body) {
             activity(tool, /Search|Fetch/.test(tool) ? '正在搜索资料…' : /Bash/.test(tool) ? '正在运行代码…' : '正在读取资料…');
           }
           const delta = m.type === "stream_event" && m.event?.type === "content_block_delta" ? m.event.delta : null;
-          if (delta?.type === "text_delta") { msg.text += delta.text; state.stats.deltas++; }
+          if (delta?.type === "text_delta") { msg.text += delta.text; state.stats.deltas++; return updates.stream(state); }
           if (m.type === "assistant") msg.text = (m.message?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n");
           broadcast();
         }
       });
       done.then(result => {
+        if (req.status === "cancelled") return;
         msg.text = result.text || msg.text; msg.complete = true;
-        state.threadId = result.sessionId; req.status = "completed"; recordAgentTurn(state);
+        state.threadId = result.sessionId; req.status = "completed"; recordAgentTurn(state, req);
       }).catch(e => { if (req.status !== 'cancelled') { req.status = "failed"; state.error = e.message; } }).finally(() => {
         finishNativeUsage(dataDir,{provider,operationId:req.requestId,paperId:req.paperId,purpose:"chat",model:req.model,status:req.status});
         nativeSessionProcess = null; state.busy = false; state.activeTurn = null; state.activity = null; approvals.cancel(); broadcast();
@@ -672,7 +690,7 @@ async function activate(next) {
 }
 const importer = createImporter(root, dataDir, () => broadcast(), activate);
 let importDownloading = false;
-const translations = createTranslations(root, importer.papersDir, () => broadcast(), () => settings.defaultAgent, dataDir);
+const translations = createTranslations(root, importer.papersDir, updates.translationChanged, () => settings.defaultAgent, dataDir);
 async function binaryBody(req) {
   let size = 0;
   const chunks = [];
@@ -694,6 +712,7 @@ async function bodyOf(req) {
   const text = Buffer.concat(chunks).toString("utf8");
   return text ? JSON.parse(text) : {};
 }
+const searchPapers = createSearch();
 const server = http.createServer(async (req, res) => {
   const json = (code, obj) => {
     res.writeHead(code, {
@@ -809,15 +828,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && req.url === "/api/state")
       return json(200, view());
-    if (req.method === "GET" && req.url === "/events") {
+    if (req.method === "GET" && url.pathname === "/events") {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
         Connection: "keep-alive",
       });
-      clients.add(res);
-      res.write(`data: ${JSON.stringify(view())}\n\n`);
-      req.on("close", () => clients.delete(res));
+      updates.subscribe(res, url.searchParams.get("view"));
       return;
     }
     if (req.method === "GET" && url.pathname.startsWith("/papers/")) {
@@ -856,7 +873,7 @@ const server = http.createServer(async (req, res) => {
         importer.start(
           pdf,
           url.searchParams.get("name")?.slice(0, 200) || "paper.pdf",
-          url.searchParams.get("pages") || "all",
+          pageSelection(url.searchParams.get("pages") || "all"),
         ),
       );
     }
@@ -865,6 +882,9 @@ const server = http.createServer(async (req, res) => {
       req.headers["content-type"]?.split(";")[0] !== "application/json"
     )
       return json(415, { error: "需要 JSON" });
+    if (req.method === "POST" && url.pathname === "/api/discover") {
+      return json(200, { xml: await searchPapers((await bodyOf(req)).query) });
+    }
     if (req.method === "POST" && url.pathname === "/api/import/url") {
       if (state.busy || connecting || importer.job?.busy || importDownloading)
         throw Error("请等待当前操作结束");
@@ -875,10 +895,11 @@ const server = http.createServer(async (req, res) => {
       res.once("close", cancelled);
       try {
         const body = await bodyOf(req);
+        const pages = pageSelection(body.pages);
         const { pdf, name } = await downloadPaper(body.url, { signal: controller.signal });
         if (state.busy || connecting || importer.job?.busy)
           throw Error("请等待当前操作结束");
-        return json(202, importer.start(pdf, name, "all"));
+        return json(202, importer.start(pdf, name, pages));
       } finally {
         importDownloading = false;
         req.off("aborted", cancelled);
@@ -918,7 +939,7 @@ const server = http.createServer(async (req, res) => {
       );
       touchReading(paper.id);
       broadcast();
-      return json(200, view());
+      return json(200, b.streamOnly === true ? { ok: true } : view());
     }
     if (req.method === "POST" && req.url === "/api/reading-position") {
       const b = await bodyOf(req);
@@ -1051,7 +1072,7 @@ if (process.send)
     process.send({ type: "ready", port: server.address().port }),
   );
 const heartbeat = setInterval(() => {
-  for (const c of clients) c.write(": heartbeat\n\n");
+  updates.heartbeat();
 }, 15000);
 function shutdown() {
   void closeGatewayRelays();
@@ -1061,7 +1082,7 @@ function shutdown() {
   child?.kill();
   nativeSessionProcess?.kill(); deepseekRuntime?.close(); approvals.cancel();
   clearInterval(heartbeat);
-  for (const c of clients) c.end();
+  updates.close();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }

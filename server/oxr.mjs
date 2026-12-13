@@ -11,6 +11,7 @@ import {
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 export function createImporter(root, dataDir, notify, activate) {
+  const metadata = new Map();
   const papersDir = join(dataDir, "papers");
   mkdirSync(papersDir, { recursive: true });
   const python =
@@ -160,12 +161,22 @@ export function createImporter(root, dataDir, notify, activate) {
     },
     papersDir,
     library() {
-      return readdirSync(papersDir)
-        .filter((id) => existsSync(join(papersDir, id, "paper.json")))
-        .map((id) => {
-          const p = JSON.parse(readFileSync(join(papersDir, id, "paper.json")));
-          return { id, title: p.title, pages: p.pages, fileName: p.fileName, sourcePages: p.sourcePages, version: p.version, parser: p.parser, importedAt: statSync(join(papersDir, id, "paper.json")).mtime.toISOString() };
-        });
+      const rows = [];
+      for (const id of readdirSync(papersDir)) {
+        const file = join(papersDir, id, "paper.json");
+        const info = statSync(file, { throwIfNoEntry: false });
+        if (!info?.isFile()) { metadata.delete(id); continue; }
+        const stamp = [info.ino, info.size, info.mtimeMs].join("/");
+        if (metadata.get(id)?.stamp !== stamp) {
+          const p = JSON.parse(readFileSync(file, "utf8"));
+          const first = p.blocks[0];
+          const titleBlock = first?.type === "Title" && first.text.trim().toLowerCase() === p.title?.trim().toLowerCase() ? first.id : null;
+          metadata.set(id, { stamp, row: { id, title: p.title, titleBlock, pages: p.pages, fileName: p.fileName,
+            sourcePages: p.sourcePages, version: p.version, parser: p.parser, importedAt: info.mtime.toISOString() } });
+        }
+        rows.push(metadata.get(id).row);
+      }
+      return rows;
     },
     start(pdf, name, pages) {
       if (job?.busy) throw Error("已有解析任务");

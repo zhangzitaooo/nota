@@ -36,5 +36,6 @@ export function validateReadingPosition(value, paper, translation) {
     viewportOffset: value.viewportOffset,
     mode: value.mode,
     atTop: !!value.atTop,
+    ...(["zh", "en"].includes(value.language) ? { language: value.language } : {}),
   };
 }

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { command, assetUrl } from "./api";
+import { preloadFormula } from "./MathText";
 import { Icon } from "./Icon";
 import { PaperBlock, anchorFromSelection } from "./Reader";
+import { ReaderTools, ReaderIndex, type Pane } from "./ReaderTools";
 import { ReaderOutline } from "./ReaderOutline";
-import { MarginCard } from "./ReaderNotes";
+import { MarginCard, useNotePlacement } from "./ReaderNotes";
 import { CommentPopover } from "./CommentPopover";
 import { useReadingPosition } from "./useReadingPosition";
 import { AgentSetup } from "./AgentSetup";
@@ -13,7 +15,10 @@ import { AgentPanel } from "./AgentPanel";
 import { ReadingAppearance, useReadingAppearance } from "./ReadingAppearance";
 import type { CSSProperties } from "react";
 import { anchorKey } from "./types";
-import type { Anchor, Annotation, Block, Snapshot } from "./types";
+import type { Anchor, Annotation, Block, Snapshot, Segment } from "./types";
+
+const emptyNotes: Annotation[] = [];
+const emptySegments: Segment[] = [];
 
 function ReaderEnding() {
   const [revealed, setRevealed] = useState(false);
@@ -30,9 +35,23 @@ export default function Workbench() {
   const [state, setState] = useState<Snapshot | null>(null);
   const [online, setOnline] = useState(false);
   const [home, setHome] = useState(true);
+  // When starting at the cover, paint a few pages before laying out a long
+  // appendix. A saved position farther down always gets the whole document.
+  const [expandedPaper, setExpandedPaper] = useState("");
+  const paperKey = state?.paper.id || "";
+  const staging = !home && (state?.paper.blocks.length || 0) > 100 && expandedPaper !== paperKey &&
+    (!state?.readingPosition || !!state.readingPosition.atTop);
+  useEffect(() => {
+    if (home) { setExpandedPaper(""); return; }
+    if (!staging) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => startTransition(() => setExpandedPaper(paperKey)));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [paperKey, home, staging]);
   const [agentSetup, setAgentSetup] = useState(false);
   const [opening, setOpening] = useState(false);
-  const [panel, setPanel] = useState<"agent" | null>(null);
+  const [panel, setPanel] = useState<Pane | null>(null);
   const [outlineCollapsed, setOutlineCollapsed] = useState(false);
   const [anchors, setAnchors] = useState<Anchor[]>([]);
   function addAnchor(anchor: Anchor) {
@@ -46,7 +65,7 @@ export default function Workbench() {
   const [commentTarget, setCommentTarget] = useState<Range | null>(null);
   const appearance = useReadingAppearance();
   const [error, setError] = useState("");
-  const [importOpen, setImportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState<{ query?: string; file?: File } | null>(null);
   const drafts = useRef(new Map<string, string>());
   const [noteError, setNoteError] = useState("");
   const [commentAnchor, setCommentAnchor] = useState<Anchor | null>(null);
@@ -55,14 +74,22 @@ export default function Workbench() {
   const [preview, setPreview] = useState<Block | null>(null);
   const previewDialog = useRef<HTMLDialogElement>(null);
   const reader = useRef<HTMLElement>(null);
+  const [noteTrigger, setNoteTrigger] = useState<{ element: HTMLElement; line: number } | null>(null);
   const currentPaper = useRef("");
   const raise = useCallback((e: Error) => setError(e.message), []);
-  const { mode, changeMode, goTo, onScroll, flush, preserveLayout } = useReadingPosition(
+  const { mode, changeMode, page, previous, goBack, goTo, onScroll, flush, preserveLayout } = useReadingPosition(
     reader,
     state,
     raise,
     !home,
+    staging,
   );
+  const visibleNote = state?.annotations.some(n => n.annotationId === focused) ? focused : null;
+  useNotePlacement(reader, visibleNote, noteTrigger, mode);
+  const approvalPending = !!state?.approvals?.length;
+  useEffect(() => {
+    if (!home && approvalPending) preserveLayout(() => setPanel("agent"));
+  }, [home, approvalPending, preserveLayout]);
   const closeComments = useCallback(() => {
     setFocused(null);
     setNoteError("");
@@ -124,33 +151,44 @@ export default function Workbench() {
     }
     return result;
   }, [state?.annotations]);
+  const segments = useMemo(() => {
+    const byBlock = new Map<string, Segment[]>();
+    for (const segment of state?.translation?.segments || []) {
+      const group = byBlock.get(segment.blockId) || [];
+      group.push(segment);
+      byBlock.set(segment.blockId, group);
+    }
+    return byBlock;
+  }, [state?.translation]);
   const sections = useMemo(() => {
     const paper = state?.paper;
     if (!paper) return [];
-    const translated = new Map<string, string[]>();
-    if (mode !== "en") {
-      for (const segment of state?.translation?.segments || []) {
-        const parts = translated.get(segment.blockId) || [];
-        parts.push(segment.zh || segment.source);
-        translated.set(segment.blockId, parts);
-      }
-    }
-    return paper.blocks
+    return (staging ? paper.blocks.slice(0, 40) : paper.blocks)
       .filter(b => b.type === "Title" && b.text.trim() && b.text.trim() !== paper.title.trim())
-      .map(b => ({ id: b.id, label: translated.get(b.id)?.join(" ") || b.text, nested: /^[A-Z0-9]+\.\d/.test(b.text.trim()) }));
-  }, [state?.paper, state?.translation, mode]);
+      .map(b => ({ id: b.id, page: b.page, nested: /^[A-Z0-9]+\.\d/.test(b.text.trim()),
+        label: mode === "en" ? b.text : segments.get(b.id)?.map(s => s.zh || s.source).join(" ") || b.text }));
+  }, [state?.paper, segments, mode, staging]);
   useEffect(() => {
-    const events = new EventSource("/events");
+    const events = new EventSource(home ? "/events?view=library" : "/events?view=reader");
+    events.addEventListener("update", e => {
+      const next = JSON.parse((e as MessageEvent).data);
+      const apply = () => setState(last => last && { ...last, ...next,
+        annotations: JSON.stringify(last.annotations) === JSON.stringify(next.annotations) ? last.annotations : next.annotations });
+      const doc = reader.current?.querySelector(".document");
+      if (doc && doc.classList.contains("with-margin-notes") !== !!next.annotations.length) preserveLayout(apply);
+      else apply();
+    });
+    events.addEventListener("messages", e => {
+      const next = JSON.parse((e as MessageEvent).data);
+      setState(last => last && last.paper.id === next.paperId && last.activeConversationId === next.conversationId
+        ? { ...last, messages: next.messages } : last);
+    });
     events.onmessage = (e) => {
       const next: Snapshot = JSON.parse(e.data);
-      const doc = reader.current?.querySelector(".document");
-      if (currentPaper.current === next.paper.id && reader.current?.clientHeight && doc &&
-          doc.classList.contains("with-margin-notes") !== Boolean(next.annotations.length)) {
-        preserveLayout(() => setState(next));
-      } else {
-        setState(next);
-      }
+      setState(next);
       setOnline(true);
+      if (home) return;
+      setOpening(false);
       if (currentPaper.current !== next.paper.id) {
         currentPaper.current = next.paper.id;
         setAnchors([]);
@@ -165,9 +203,14 @@ export default function Workbench() {
     };
     events.onerror = () => setOnline(false);
     return () => events.close();
-  }, [preserveLayout]);
+  }, [home, dismissSelection, preserveLayout]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]") || e.isComposing) return;
+      if (!home && toolbar && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        document.querySelector<HTMLButtonElement>(".selection-toolbar button:last-child")?.click();
+      }
       if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) {
         dismissSelection();
         window.getSelection()?.removeAllRanges();
@@ -180,7 +223,7 @@ export default function Workbench() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [home]);
+  }, [home, toolbar, preserveLayout, closeComments, dismissSelection]);
   useEffect(() => {
     if (preview && !previewDialog.current?.open)
       previewDialog.current?.showModal();
@@ -188,9 +231,7 @@ export default function Workbench() {
   async function showHome() {
     try {
       await flush();
-      const res = await fetch("/api/state");
-      if (!res.ok) throw Error("论文库暂时不可用，请重试");
-      setState(await res.json());
+      setState(null);
       setHome(true);
       setPanel(null);
       setToolbar(null);
@@ -201,14 +242,14 @@ export default function Workbench() {
   async function openPaper(id: string) {
     if (opening) return;
     setOpening(true);
+    void preloadFormula().catch(() => {});
     try {
       if (!home) await flush();
-      const next = await command<Snapshot>("switch", { paperId: id });
-      setState(next);
+      await command("switch", { paperId: id, streamOnly: true });
+      setState(null);
       setHome(false);
       setError("");
-    } catch (e) { raise(e as Error); }
-    finally { setOpening(false); }
+    } catch (e) { setOpening(false); raise(e as Error); }
   }
   const orderedNotes = useMemo(() => {
     const order = new Map(state?.paper.blocks.map((b, i) => [b.id, i]));
@@ -242,11 +283,12 @@ export default function Workbench() {
       raise(e as Error);
     }
   }
-  function reference(b: Block) {
-    if (!state) return;
+  const activePaper = state?.paper;
+  const reference = useCallback((b: Block) => {
+    if (!activePaper) return;
     addAnchor({
-      paperId: state.paper.id,
-      documentVersion: state.paper.version,
+      paperId: activePaper.id,
+      documentVersion: activePaper.version,
       blockId: b.id,
       page: b.page,
       selectedText: b.text || "[图表]",
@@ -256,7 +298,14 @@ export default function Workbench() {
     });
     setToolbar(null);
     preserveLayout(() => setPanel("agent"));
-  }
+  }, [activePaper, preserveLayout]);
+  const openNote = useCallback((b: Block, id: string | null, element: HTMLElement, clientY: number) => {
+    const line = Array.from(element.getClientRects()).findIndex(rect => clientY >= rect.top && clientY <= rect.bottom);
+    setNoteTrigger({ element, line: Math.max(0, line) });
+    const original = orderedNotes.find(n => n.annotationId === id);
+    if (original && original.blockId !== b.id && reader.current && reader.current.clientWidth >= 890) jump(original);
+    else setFocused(id);
+  }, [orderedNotes, goTo, closeComments]);
   function selected(event: { target: EventTarget | null }) {
     if (!state) return;
     if ((event.target as Element).closest("button, select, input, textarea, a")) return;
@@ -275,6 +324,7 @@ export default function Workbench() {
       });
       if (currentPaper.current !== target.paperId) return;
       if (kind === "comment") drafts.current.delete(anchorKey(target));
+      setNoteTrigger(null);
       setFocused(kind === "comment" ? saved.annotationId : null);
       setCommentTarget(null);
       setToolbar(null);
@@ -293,10 +343,10 @@ export default function Workbench() {
     return (
       <div className="boot-screen">
         <Icon name="book" size={32} />
-        <p>{online ? "正在打开论文…" : "正在连接本机工作台…"}</p>
+        <p>{online ? home ? "正在打开论文库…" : "正在打开论文…" : "正在连接本机工作台…"}</p>
       </div>
     );
-  const { paper, translation: t, importJob: job } = state;
+  const { paper, translation: t, importJob: job, busy, requests, conversations, activeConversationId } = state;
   const hasPaper = !!paper.parser;
   const jobVisible = job && job.status !== "completed";
   const translateBusy = state.translationActive === paper.id;
@@ -312,21 +362,21 @@ export default function Workbench() {
   }
   function renderBlock(b: Block, className?: string) {
     const cards = cardsByBlock.get(b.id);
-    const blockNotes = notesByBlock.get(b.id) || [];
+    const blockNotes = notesByBlock.get(b.id) || emptyNotes;
     const block = <PaperBlock className={className}
-      key={paper.id + b.id} block={b} paper={paper} translation={t} mode={mode}
+      key={paper.id + b.id} block={b} paper={paper} translationVersion={t?.version} segments={segments.get(b.id) || emptySegments} mode={mode}
       notes={blockNotes} onPreview={setPreview} onReference={reference}
-      activeNote={focused}
-      onNotes={id => {
-        const original = orderedNotes.find(n => n.annotationId === id);
-        if (original && original.blockId !== b.id) jump(original);
-        else setFocused(id);
-      }}
+      activeNote={blockNotes.some(n => n.annotationId === focused) ? focused : null}
+      onNotes={openNote}
     />;
     return <div className={cards ? "reader-annotated-row" : "reader-plain-row"} key={paper.id + b.id}>
       {block}
-      {cards && <aside className="reader-margin-notes" aria-label="段落批注">
+      {cards && <aside className="reader-margin-notes" data-list={noteTrigger?.element.matches(".margin-note")} aria-label="段落批注">
         {cards.map(n => <MarginCard key={n.annotationId} note={n} paperId={paper.id} active={focused === n.annotationId}
+          provider={conversations.find(c => c.id === activeConversationId)?.provider || "builtin"}
+          busy={busy} responding={!!requests?.some(r => r.status === "running" && r.replyTo === n.annotationId)}
+          onStop={() => void run("stop")} onAsk={() => command("ask", { paperId: paper.id, documentVersion: paper.version, conversationId: activeConversationId,
+            replyTo: n.annotationId, clientMessageId: crypto.randomUUID() })}
           onSelect={() => setFocused(n.annotationId)} onDismiss={() => setFocused(null)} onPreview={() => setPreview(b)} />)}
       </aside>}
     </div>;
@@ -348,6 +398,9 @@ export default function Workbench() {
           {hasPaper && <span className="crumb-title">{paper.title}</span>}
         </div>
         <div className="top-actions">
+          {hasPaper && <ReaderTools key={paper.id} paper={paper} page={page || paper.pages[0]}
+            previous={previous} onBack={() => { closeComments(); if (panel === "find") setPanel(null); goBack(); }} count={orderedNotes.length}
+            onJump={jumpSection} pane={panel} toggle={v => preserveLayout(() => setPanel(old => old === v ? null : v))} />}
           {!online && <span className="offline">服务重连中</span>}
           {hasPaper && !home && (
             <>
@@ -368,7 +421,7 @@ export default function Workbench() {
         </div>
       </header>}
       {home && <LibraryHome state={state} opening={opening} error={error || state.error || ""}
-        onOpen={(id) => void openPaper(id)} onImport={() => setImportOpen(true)}
+        onOpen={(id) => void openPaper(id)} onImport={(query, file) => setImportOpen({query, file})}
         onTask={(action) => void run(action)} onAgent={() => setAgentSetup(true)} onDismissError={() => setError("")} />}
       <main
         style={home ? { display: "none" } : undefined}
@@ -407,7 +460,7 @@ export default function Workbench() {
             )}
           </div>
         )}
-        {!hasPaper ? (
+        {home ? null : !hasPaper ? (
           <div className="welcome">
             <div className="welcome-icon">
               <Icon name="book" size={42} />
@@ -416,7 +469,7 @@ export default function Workbench() {
             <p>把论文读懂，把思考留下</p>
             <button
               className="primary"
-              onClick={() => setImportOpen(true)}
+              onClick={() => setImportOpen({})}
               disabled={!!job?.busy}
             >
               <Icon name="plus" />
@@ -433,7 +486,7 @@ export default function Workbench() {
           <div data-outline-collapsed={outlineCollapsed} className={`reader-layout ${sections.length ? "with-outline" : ""}`}>
             {sections.length > 0 && <ReaderOutline sections={sections} reader={reader} collapsed={outlineCollapsed}
               onToggle={() => preserveLayout(() => setOutlineCollapsed(value => !value))} onJump={jumpSection} />}
-          <div className={`document ${cardsByBlock.size ? "with-margin-notes" : ""}`} data-reading-mode={mode} style={{ "--reading-size": `${appearance.value.size}px`, "--reading-width": `${appearance.value.width}px`, "--reading-spacing": appearance.value.spacing } as CSSProperties}>
+          <div className={cardsByBlock.size ? "document with-margin-notes" : "document"} data-reading-mode={mode} style={{ "--reading-size": `${appearance.value.size}px`, "--reading-width": `${appearance.value.width}px`, "--reading-spacing": appearance.value.spacing } as CSSProperties}>
             <header className="document-header">
               {coverTitle ? renderBlock(firstBlock, "cover-title") : <h1>{paper.title}</h1>}
               <div className="document-meta">
@@ -465,11 +518,11 @@ export default function Workbench() {
               {!translated && <button className="translation-action" disabled={!translateBusy && (!!state.translationActive || !!job?.busy)}
                 title={t?.error || (translateBusy ? "暂停翻译" : "翻译为中文")}
                 onClick={() => run(translateBusy ? "translate/pause" : "translate")}>
-                {translateBusy ? <><i className="pulse-dot" />翻译中</> : t?.status === "failed" ? "重试翻译" : t ? "继续翻译" : "翻译"}
+                {translateBusy ? <><i className="pulse-dot" />{t?.total ? `翻译 ${Math.floor(100*t.completed/t.total)}%` : "翻译中"}</> : t?.status === "failed" ? "重试翻译" : t ? "继续翻译" : "翻译"}
               </button>}
               <div className="reading-navigation">
               <ReadingAppearance value={appearance.value} onChange={next => preserveLayout(() => appearance.update(next))} />
-              {!panel && sections.length > 0 && <label className="section-picker">
+              {sections.length > 0 && <label className="section-picker">
                 <Icon name="menu" size={16} />目录
                 <select value="" aria-label="章节目录" onChange={e => {
                   jumpSection(e.target.value);
@@ -480,12 +533,20 @@ export default function Workbench() {
               </label>}
               </div>
             </div>
-            {paper.blocks.slice(coverTitle ? 1 : 0).map((b, i) => renderBlock(b, i < bylineCount ? "paper-byline" : undefined))}
+            {paper.blocks.slice(coverTitle ? 1 : 0, staging ? 40 : undefined).map((b, i) => renderBlock(b, i < bylineCount ? "paper-byline" : undefined))}
             <ReaderEnding key={paper.id} />
           </div>
           </div>
         )}
       </main>
+      {!home && panel && panel !== "agent" && hasPaper && <ReaderIndex key={paper.id + panel} pane={panel} paper={paper} mode={mode}
+        notes={orderedNotes} segments={segments} onNote={note => { setNoteTrigger(null); jump(note); }}
+        onResize={preserveLayout} onClose={() => preserveLayout(() => setPanel(null))}
+        onJump={(id, segment, offset, reveal, lang) => {
+          closeComments(); dismissSelection(); goTo(id, segment, offset, lang);
+          if (reveal) changeMode("bilingual");
+          if (window.innerWidth <= 850) setPanel(null);
+        }} />}
       {!home && panel === "agent" && hasPaper && (
         <AgentPanel
           key={state.paper.id + state.activeConversationId}
@@ -537,8 +598,8 @@ export default function Workbench() {
         </div>
       )}
       {agentSetup && <AgentSetup state={state} onClose={() => setAgentSetup(false)} onConnected={setState} />}
-      {importOpen && <ImportDialog blocked={!!job?.busy || state.busy || state.connection === "connecting"}
-        onClose={() => setImportOpen(false)} onImported={() => { setImportOpen(false); setError(""); }} />}
+      {importOpen && <ImportDialog initial={importOpen} library={state.library} onOpen={id => { setImportOpen(null); void openPaper(id); }} blocked={!!job?.busy || state.busy || state.connection === "connecting"}
+        onClose={() => setImportOpen(null)} onImported={() => { setImportOpen(null); setError(""); }} />}
       {commentAnchor && commentTarget && <CommentPopover reader={reader} target={commentTarget} value={comment}
         saving={saving} error={noteError} onClose={closeComments} onSave={() => void saveNote("comment")}
         onChange={value => {

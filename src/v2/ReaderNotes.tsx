@@ -1,10 +1,58 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { command } from "./api";
 import { Icon } from "./Icon";
 import { RichText } from "./Reader";
-import { quoteText, type Annotation } from "./types";
+import { quoteText, providerNames, type Provider, type Annotation } from "./types";
 
-export function MarginCard({ note, paperId, active, onSelect, onDismiss, onPreview }: {
+// Position the compact thread beside the line the reader clicked, even when
+// a multi-paragraph highlight starts in another block.
+export function useNotePlacement(reader: RefObject<HTMLElement>, focused: string | null,
+  trigger: { element: HTMLElement; line: number } | null, mode: string) {
+  useLayoutEffect(() => {
+    const area = reader.current;
+    if (!focused || !area) return;
+    const group = document.getElementById("reader-note-" + focused)?.closest<HTMLElement>(".reader-margin-notes");
+    const row = group?.parentElement;
+    if (!group || !row) return;
+    const place = () => {
+      if (getComputedStyle(group).position !== "absolute") return;
+      const bounds = area.getBoundingClientRect();
+      const toolbar = area.querySelector(".reading-toolbar")?.getBoundingClientRect();
+      const top = (toolbar && toolbar.top <= bounds.top + 1 ? toolbar.bottom : bounds.top) + 6;
+      const bottom = bounds.bottom - 6;
+      const anchor = trigger?.element.isConnected ? trigger.element :
+        row.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(focused)}"]`) || row.querySelector(".margin-note");
+      const lines = Array.from(anchor?.getClientRects() || []);
+      const line = (trigger?.element === anchor && lines[trigger.line]) || lines.find(rect => rect.bottom > top && rect.top < bottom);
+      if (!line || line.bottom < top || line.top > bottom) {
+        group.style.setProperty("--note-visibility", "hidden");
+        return;
+      }
+      const selection = anchor!.getBoundingClientRect();
+      const fitsBesideSelection = Math.max(bottom - selection.bottom, selection.top - top) >= Math.min(160, group.scrollHeight) + 6;
+      const source = fitsBesideSelection ? selection : line;
+      const below = bottom - source.bottom - 6;
+      const above = source.top - top - 6;
+      const putBelow = below >= group.scrollHeight || below >= above;
+      const space = Math.max(1, putBelow ? below : above);
+      const origin = row.getBoundingClientRect();
+      const x = Math.max(bounds.left + 8, Math.min(line.left, bounds.right - group.offsetWidth - 8));
+      group.style.setProperty("--note-height", space + "px");
+      group.style.setProperty("--note-left", (x - origin.left) + "px");
+      group.style.setProperty("--note-top", ((putBelow ? source.bottom + 6 : source.top - group.offsetHeight - 6) - origin.top) + "px");
+      group.style.setProperty("--note-visibility", "visible");
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(area); observer.observe(group); observer.observe(row);
+    area.addEventListener("scroll", place, { passive: true });
+    return () => { observer.disconnect(); area.removeEventListener("scroll", place); };
+  }, [reader, trigger, focused, mode]);
+}
+
+export function MarginCard({ note, paperId, active, onSelect, onDismiss, onPreview, provider, busy, responding, onAsk, onStop }: {
+  provider: Provider; busy: boolean; responding: boolean; onAsk: () => Promise<unknown>; onStop: () => void;
   note: Annotation; paperId: string; active: boolean; onSelect: () => void; onDismiss: () => void; onPreview: () => void;
 }) {
   const date = new Date(note.savedAt);
@@ -19,6 +67,13 @@ export function MarginCard({ note, paperId, active, onSelect, onDismiss, onPrevi
   const [error, setError] = useState("");
   const [overflows, setOverflows] = useState(false);
   const editing = replying && active;
+  const [asking, setAsking] = useState(false);
+  async function invite() {
+    if (asking || busy) return;
+    setAsking(true); setError(""); onSelect();
+    try { await onAsk(); } catch (e) { setError((e as Error).message); }
+    finally { setAsking(false); }
+  }
   function openThread() {
     onSelect();
     setReplying(true);
@@ -84,13 +139,22 @@ export function MarginCard({ note, paperId, active, onSelect, onDismiss, onPrevi
     </div>
     <p ref={body} data-clamped={!active}><RichText text={note.body || quoteText(note)} /></p>
     {overflows && !active && <button className="note-more" aria-expanded={false} onClick={openThread}>展开全文</button>}
-    {!!note.replies?.length && <ol className="note-replies" aria-label="批注回复">{note.replies.map(reply =>
+    {!!note.replies?.length && active && <ol className="note-replies" aria-label="批注回复">{note.replies.map(reply =>
       <li key={reply.id}>
-        <div className="reader-note-meta"><strong>我</strong><time dateTime={reply.savedAt}>
+        <div className="reader-note-meta"><strong>{reply.author === "agent" ? providerNames[reply.provider || "builtin"] : "我"}</strong><time dateTime={reply.savedAt}>
           {new Date(reply.savedAt).toLocaleString("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
         </time></div>
-        <p>{reply.body}</p>
+        <p><RichText text={reply.body} /></p>
       </li>)}</ol>}
+    {responding && <div role="status" className="note-progress"><i className="pulse-dot"/>{providerNames[provider]} 正在回复…<button onClick={onStop}>停止</button></div>}
+    {!active && !!note.replies?.length && <button className="note-more" onClick={onSelect}>{note.replies.length} 条回复</button>}
+    {active && !responding && <div className="note-actions">
+      {!editing && <button onClick={openThread}>回复</button>}
+      <button disabled={busy || asking || !!draft.trim()} onClick={() => void invite()}
+        title={draft.trim() ? "先保存这条回复" : "将选文和批注发到当前对话" + (provider === "builtin" ? "，完成后使用 1 次免费提问" : "")}>
+        <Icon name="chat" size={13}/>请 {providerNames[provider]} 回复</button>
+    </div>}
+    {error && !editing && <small role="alert">{error}</small>}
     {editing && <form className="note-reply-form" aria-label="回复批注" aria-busy={saving} onSubmit={e => { e.preventDefault(); void sendReply(); }}>
       <textarea ref={input} rows={1} maxLength={12000} aria-label="回复内容" placeholder="回复…" readOnly={saving} value={draft}
         onChange={e => setDraft(e.target.value)} onKeyDown={e => {

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo } from "react";
 import { MathText } from "./MathText";
 import { sourceOffsetAt } from "./math";
 import { assetUrl } from "./api";
@@ -30,11 +30,12 @@ export function RichText({ text }: { text: string }) {
   );
 }
 
-export function PaperBlock({
+export const PaperBlock = memo(function PaperBlock({
   block: b,
   className = "",
   paper,
-  translation,
+  translationVersion,
+  segments,
   mode,
   notes,
   onPreview,
@@ -45,18 +46,15 @@ export function PaperBlock({
   block: Block;
   className?: string;
   paper: Paper;
-  translation: Translation | null;
+  translationVersion?: number;
+  segments: Segment[];
   mode: ReadingMode;
   notes: Annotation[];
   onPreview: (b: Block) => void;
   onReference: (b: Block) => void;
-  onNotes: (annotationId: string | null) => void;
+  onNotes: (block: Block, annotationId: string | null, trigger: HTMLElement, clientY: number) => void;
   activeNote: string | null;
 }) {
-  const segments = useMemo(
-    () => translation?.segments.filter((s) => s.blockId === b.id) || [],
-    [translation, b.id],
-  );
   function text(
     source: string,
     start: number,
@@ -68,7 +66,7 @@ export function PaperBlock({
       if (lang === "zh") {
         if (
           n.language === "zh" && n.segmentId === seg?.id &&
-          n.translationVersion === translation?.version &&
+          n.translationVersion === translationVersion &&
           source.slice(n.translationStart, n.translationEnd) ===
             n.translatedText
         )
@@ -91,7 +89,7 @@ export function PaperBlock({
       <span
         className={`selectable ${lang}`}
         data-lang={lang}
-        data-start={start}
+        data-start={seg?.start ?? start}
         data-segment={seg?.id}
         data-source-text={source}
       >
@@ -162,7 +160,7 @@ export function PaperBlock({
       data-page={b.page}
       onClick={(e) => {
         const mark = (e.target as Element).closest<HTMLElement>("[data-note-id]");
-        if (mark?.dataset.noteId && window.getSelection()?.isCollapsed) onNotes(mark.dataset.noteId);
+        if (mark?.dataset.noteId && window.getSelection()?.isCollapsed) onNotes(b, mark.dataset.noteId, mark, e.clientY);
       }}
     >
       <div className="block-tools">
@@ -215,7 +213,7 @@ export function PaperBlock({
         <button
           className="margin-note"
           aria-expanded={notes.some(n => n.annotationId === activeNote)}
-          onClick={() => onNotes(notes.some(n => n.annotationId === activeNote) ? null : notes[0].annotationId)}
+          onClick={e => onNotes(b, notes.some(n => n.annotationId === activeNote) ? null : notes[0].annotationId, e.currentTarget, e.clientY)}
           title="查看此段批注"
           aria-label={`查看第 ${b.page} 页此段的 ${noteCount} 条批注`}
         >
@@ -225,7 +223,7 @@ export function PaperBlock({
       )}
     </article>
   );
-}
+});
 
 export function anchorFromSelection(
   paper: Paper,

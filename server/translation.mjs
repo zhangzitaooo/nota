@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import {
   readFileSync,
+  statSync,
   writeFileSync,
   existsSync,
   renameSync,
@@ -299,6 +300,7 @@ class DeepSeekTranslator {
 }
 export function createTranslations(root, papersDir, notify, provider = () => "codex", dataDir) {
   const cache = new Map();
+  const summaries = new Map();
   let active = null,
     engine = null,
     stop = false;
@@ -320,6 +322,24 @@ export function createTranslations(root, papersDir, notify, provider = () => "co
       cache.set(paper.id, t);
     }
     return cache.get(paper.id);
+  }
+  // Keep only the title and progress for unopened translations.
+  function summary(paper, titleBlock) {
+    const loaded = cache.get(paper.id);
+    const info = !loaded && statSync(path(paper.id), { throwIfNoEntry: false });
+    if (!loaded && !info) return { translation: null };
+    const stamp = loaded ? [loaded.updatedAt, loaded.completed, loaded.status].join("/")
+      : [info.ino, info.mtimeMs, info.size].join("/");
+    const previous = summaries.get(paper.id);
+    if (previous?.stamp === stamp && previous.titleBlock === titleBlock) return previous.value;
+    const t = loaded || JSON.parse(readFileSync(path(paper.id), "utf8"));
+    const title = titleBlock ? t.segments.filter(s => s.blockId === titleBlock) : [];
+    const value = {
+      translatedTitle: title.length && title.every(s => s.zh) ? title.map(s => s.zh).join(" ") : undefined,
+      translation: { status: !loaded && t.status === "running" ? "paused" : t.status, completed: t.completed, total: t.total },
+    };
+    summaries.set(paper.id, { stamp, titleBlock, value });
+    return value;
   }
   async function run(paper, t) {
     stop = false;
@@ -389,7 +409,7 @@ export function createTranslations(root, papersDir, notify, provider = () => "co
     }
   }
   return {
-    get,
+    get, summary,
     get active() {
       return active;
     },

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Icon } from "./Icon";
 
-type Section = { id: string; label: string; nested: boolean };
+type Section = { id: string; label: string; nested: boolean; page: number };
 
 export function ReaderOutline({ sections, reader, collapsed, onToggle, onJump }: {
   sections: Section[];
@@ -20,6 +20,7 @@ export function ReaderOutline({ sections, reader, collapsed, onToggle, onJump }:
     let frame = 0;
     const measure = () => {
       frame = 0;
+      if (!root.clientHeight) return;
       const line = root.getBoundingClientRect().top + 124;
       let low = 0, high = headings.length;
       while (low < high) {
@@ -27,7 +28,7 @@ export function ReaderOutline({ sections, reader, collapsed, onToggle, onJump }:
         if ((headings[mid]?.getBoundingClientRect().top ?? Infinity) <= line) low = mid + 1;
         else high = mid;
       }
-      setActive(sections[low - 1]?.id || "");
+      setActive(sections[Math.max(0, low - 1)]?.id || "");
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
     const observer = new ResizeObserver(schedule);
@@ -54,7 +55,7 @@ export function ReaderOutline({ sections, reader, collapsed, onToggle, onJump }:
     </button>
     <nav id="reader-sections" hidden={collapsed} aria-label="章节目录" ref={nav}>{sections.map(s =>
       <button type="button" key={s.id} className={s.nested ? "subsection" : undefined}
-        aria-current={s.id === active ? "location" : undefined} onClick={() => onJump(s.id)}>{s.label}</button>
+        aria-current={s.id === active ? "location" : undefined} onClick={() => onJump(s.id)}><span>{s.label}</span><small>{s.page}</small></button>
     )}</nav>
   </aside>;
 }

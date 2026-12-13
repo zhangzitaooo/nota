@@ -1,8 +1,16 @@
-import { useMemo } from "react";
-import katex from "katex";
-import "katex/dist/katex.min.css";
+import { lazy, Suspense, useMemo } from "react";
 import type { SourceToken } from "./math";
 import { mathTokens } from "./math";
+
+// Opening a paper fetches its text and the typesetter in parallel. When
+// the latter is already available we can paint math on the first render.
+let readyFormula: typeof import("./Formula").default | undefined;
+export async function preloadFormula() {
+  const module = await import("./Formula");
+  readyFormula = module.default;
+  return module;
+}
+const LazyFormula = lazy(preloadFormula);
 
 export function MathText({
   text,
@@ -19,6 +27,7 @@ export function MathText({
   math?: boolean;
   byline?: boolean;
 }) {
+  const Formula = readyFormula ?? LazyFormula;
   const tokens = useMemo<SourceToken[]>(
     () =>
       math
@@ -32,8 +41,7 @@ export function MathText({
         const overlapping = ranges.filter(([a, z]) => a < t.end && z > t.start);
         if (t.tex !== undefined)
           return (
-            <Formula
-              key={t.start}
+            <Suspense key={t.start} fallback={t.raw}><Formula
               raw={t.raw}
               tex={t.tex}
               start={t.start}
@@ -41,7 +49,7 @@ export function MathText({
               display={!!t.display}
               noteId={overlapping.find(r => r[2] === activeNote)?.[2] || overlapping[0]?.[2]}
               active={overlapping.some(r => r[2] === activeNote)}
-            />
+            /></Suspense>
           );
         const points = Array.from(
           new Set([
@@ -66,49 +74,5 @@ export function MathText({
         });
       })}
     </>
-  );
-}
-
-function Formula({
-  raw,
-  tex,
-  start,
-  end,
-  display,
-  noteId, active,
-}: {
-  raw: string;
-  tex: string;
-  start: number;
-  end: number;
-  display: boolean;
-  noteId?: string; active: boolean;
-}) {
-  const html = useMemo(() => {
-    try {
-      return katex.renderToString(tex, {
-        displayMode: display,
-        output: "htmlAndMathml",
-        throwOnError: true,
-        trust: false,
-        strict: "ignore",
-        maxExpand: 500,
-        maxSize: 20,
-      });
-    } catch {
-      return null;
-    }
-  }, [tex, display]);
-  return (
-    <span
-      className={`math-source ${display ? "display-math" : "inline-math"} ${noteId ? "math-marked" : ""} ${html ? "" : "math-fallback"}`}
-      data-note-id={noteId} data-active={active}
-      data-math-source={raw}
-      data-math-start={start}
-      data-math-end={end}
-      title={html ? raw : "此公式暂无法排版，保留原文"}
-    >
-      {html ? <span dangerouslySetInnerHTML={{ __html: html }} /> : raw}
-    </span>
   );
 }

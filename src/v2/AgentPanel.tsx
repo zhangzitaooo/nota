@@ -8,7 +8,7 @@ import { MessageContent } from "./MessageContent";
 import { ModelPicker } from "./ModelPicker";
 import { PanelResizer, usePanelWidth } from './PanelResizer';
 
-const providerNames = { builtin: "Nota Agent", codex: "Codex", claude: "Claude Code", workbuddy: "WorkBuddy" };
+import { providerNames } from "./types";
 
 function messageAnchors(message: Message) {
   return message.anchor ? [message.anchor, ...(message.additionalAnchors || [])] : [];

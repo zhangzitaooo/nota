@@ -1,4 +1,5 @@
 type Name =
+  | "search" | "sort" | "back"
   | "globe"
   | "mail"
   | "info"
@@ -30,6 +31,9 @@ type Name =
   | "file"
   | "pause";
 const paths: Record<Name, React.ReactNode> = {
+  search: <><circle cx="10.4" cy="10.4" r="6.9" /><path d="m15.6 15.6 5 5" /></>,
+  sort: <path d="M4 6h12M4 11h8M4 16h5M17 10v10m-3-3 3 3 3-3" />,
+  back: <path d="M19 12H5m6-6-6 6 6 6" />,
   globe: <><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></>,
   mail: <><rect x="2.5" y="5" width="19" height="14" rx="2.5" /><path d="m4 7 8 6 8-6" /></>,
   info: <><circle cx="12" cy="12" r="8.5" /><path d="M12 10.8v5m0-8.5v.1" /></>,

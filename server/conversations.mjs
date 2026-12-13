@@ -70,7 +70,16 @@ export function bindAnswer(state, message, turnId) {
   }
   return message;
 }
-export function recordAgentTurn(state) {
+export function recordAgentTurn(state, request) {
+  if (request?.replyTo && request.status === "completed") {
+    const note = state.annotations.find(n => n.annotationId === request.replyTo);
+    const answer = state.messages.findLast(m => m.requestId === request.requestId && m.role === "assistant"
+      && m.complete && m.phase !== "commentary" && m.text?.trim());
+    if (note && answer && !note.replies?.some(r => r.id === request.requestId)) {
+      (note.replies ??= []).push({ id: request.requestId, author: "agent", provider: request.provider,
+        body: answer.text.trim(), savedAt: new Date().toISOString() });
+    }
+  }
   const c = state.conversations.find(c => c.id === state.activeConversationId);
   c.agentSessions[c.provider] = { threadId: state.threadId, seenMessages: state.messages.length, model: c.model, effort: c.effort, modelPreferences: c.modelPreferences };
 }

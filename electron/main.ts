@@ -6,7 +6,8 @@ let service: ChildProcess | null = null;
 let window: BrowserWindow | null = null;
 let address = "";
 let quitting = false;
-app.setName("Nota");
+const preview = app.getName() === "Nota Preview";
+app.setName(preview ? "Nota Preview" : "Nota");
 const locked = app.requestSingleInstanceLock();
 if (!locked) app.quit();
 app.on("second-instance", () => {
@@ -24,7 +25,7 @@ function openWindow() {
     height: 940,
     minWidth: 900,
     minHeight: 650,
-    title: "Nota",
+    title: app.getName(),
     backgroundColor: "#ffffff",
     webPreferences: {
       contextIsolation: true,
@@ -75,6 +76,7 @@ async function startService() {
       .filter(Boolean)
       .join(path.delimiter),
   };
+  if (preview && !env.PAPER_DATA_DIR) env.PAPER_DATA_DIR = path.join(app.getPath("userData"), "v2");
   delete env["ELECTRON_RUN_AS_NODE"];
   service = spawn(node, [path.join(root, "server/server.mjs")], {
     cwd: root,
