@@ -15,7 +15,7 @@ export function createImporter(root, dataDir, notify, activate) {
   const papersDir = join(dataDir, "papers");
   mkdirSync(papersDir, { recursive: true });
   const python =
-    process.env.PAPER_PYTHON || resolve(root, "../.venv/bin/python");
+    process.env.PAPER_PYTHON || resolve(root, process.platform === "win32" ? "../.venv/Scripts/python.exe" : "../.venv/bin/python");
   const jobFile = join(dataDir, "import-job.json");
   let job = existsSync(jobFile) ? JSON.parse(readFileSync(jobFile)) : null;
   if (job?.busy) {
@@ -36,18 +36,21 @@ export function createImporter(root, dataDir, notify, activate) {
   }
   function worker(args) {
     return new Promise((resolve, reject) => {
-      const p = spawn(python, ["-B", join(root, "pdf_worker.py"), ...args]);
+      const p = spawn(python, ["-X", "utf8", "-B", join(root, "pdf_worker.py"), ...args], { windowsHide: true });
       workerProcess = p;
       let out = "",
         err = "";
+      p.stdout.setEncoding("utf8");
+      p.stderr.setEncoding("utf8");
       p.stdout.on("data", (b) => (out += b));
       p.stderr.on("data", (b) => (err += b));
       p.on("error", reject);
-      p.on("exit", (code) =>
-        code
-          ? reject(Error(err.trim().split("\n").at(-1)))
-          : resolve(JSON.parse(out)),
-      );
+      p.on("close", (code) => {
+        if (workerProcess === p) workerProcess = null;
+        if (code !== 0) return reject(Error(err.trim().split("\n").at(-1) || "PDF 处理已停止"));
+        try { resolve(JSON.parse(out)); }
+        catch { reject(Error("PDF 处理返回了无效结果，请重试")); }
+      });
     });
   }
   const base = process.env.OXR_BASE_URL || "https://free-oxr.somark.cn/api/v1";

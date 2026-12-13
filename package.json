@@ -18,8 +18,9 @@
     "setup:pdf": "node scripts/setup-pdf.mjs",
     "start:web": "node server/server.mjs",
     "test:workbench": "node --test tests/workbench.test.mjs tests/conversations.test.mjs tests/agent-runtime.test.mjs tests/nota-gateway.test.mjs tests/nota-relay.test.mjs tests/paper-download.test.mjs tests/translation.test.mjs tests/usage.test.mjs tests/reading-flow.test.mjs",
-    "test:pdf": ".venv/bin/python tests/test_pdf_batches.py",
-    "test:legacy": "npm run typecheck && npm run typecheck:electron && npm run test:parser && npm run test:health"
+    "test:pdf": "node scripts/setup-pdf.mjs --test",
+    "test:legacy": "npm run typecheck && npm run typecheck:electron && npm run test:parser && npm run test:health",
+    "build:win": "npm run build && npm run typecheck:electron && python scripts/windows-runtime.py && electron-builder --win nsis --x64 --publish never --config.npmRebuild=false"
   },
   "dependencies": {
     "@deepseek-ai/dsh": "0.2.2-rc.1",
@@ -48,7 +49,42 @@
       "target": "dmg",
       "icon": "public/assets/nota-macos-icon.png"
     },
-    "afterPack": "./scripts/complete-packaged-dependencies.cjs"
+    "afterPack": "./scripts/complete-packaged-dependencies.cjs",
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "icon": "public/assets/nota-macos-icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "extraResources": [
+        {
+          "from": ".windows-runtime/python",
+          "to": "python"
+        }
+      ],
+      "artifactName": "Nota-${version}-preview-windows-${arch}.${ext}",
+      "files": [
+        "dist/**/*",
+        "dist-electron/main.js",
+        "server/**/*",
+        "package.json"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
   },
   "engines": {
     "node": ">=22"

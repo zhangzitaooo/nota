@@ -31,12 +31,12 @@ if mode=='prepare':
     for i in range(0,len(pages),20): split(pages[i:i+20])
     for p in pages: doc[p-1].get_pixmap(matrix=fitz.Matrix(1.6,1.6)).save(folder/f'page-{p}.png')
     meta={'sourcePages':len(doc),'pages':pages,'pdfTitle':doc.metadata.get('title',''),'batches':batches}
-    (folder/'source.json').write_text(json.dumps(meta,ensure_ascii=False));print(json.dumps(meta));sys.exit()
-meta=json.loads((folder/'source.json').read_text())
+    (folder/'source.json').write_text(json.dumps(meta,ensure_ascii=False),encoding="utf-8");print(json.dumps(meta));sys.exit()
+meta=json.loads((folder/'source.json').read_text(encoding='utf-8'))
 if 'batches' in meta:
     pages=[];warnings=[];tasks=[]
     for batch in meta['batches']:
-        response=json.loads((folder/f"batch-{batch['index']}-oxr.json").read_text())
+        response=json.loads((folder/f"batch-{batch['index']}-oxr.json").read_text(encoding='utf-8'))
         result=response['data'].get('result',response['data']); batchpages=result['outputs']['json']['pages']
         if sorted(p['page_num'] for p in batchpages)!=list(range(len(batch['pages']))): raise ValueError('OXR 返回页码缺失或重复')
         for p in batchpages:
@@ -45,7 +45,7 @@ if 'batches' in meta:
     pages.sort(key=lambda p:p['page_num'])
     response={'receivedAt':response.get('receivedAt'),'warnings':warnings,'data':{'task_id':tasks}}
 else:
-    response=json.loads((folder/'oxr.json').read_text());result=response['data'].get('result',response['data']);pages=result['outputs']['json']['pages']
+    response=json.loads((folder/'oxr.json').read_text(encoding='utf-8'));result=response['data'].get('result',response['data']);pages=result['outputs']['json']['pages']
 if len(pages)!=len(meta['pages']): raise ValueError('OXR 返回页数与提交页数不一致')
 blocks=[];seen=set()
 for page in pages:
@@ -71,4 +71,4 @@ for i,b in enumerate(blocks):
         if captions: b['captionId']=captions[0]['id']
 if not any(b['text'] for b in blocks): raise ValueError('OXR 没有返回可阅读文本')
 paper={'id':folder.name,'version':1,'title':next((b['text'] for b in blocks if b['type']=='Title'),meta['pdfTitle'] or '导入论文'),'subtitle':'OXR 图文解析 · 原页码保留','blocks':blocks,**meta,'parser':'OXR','parsedAt':response.get('receivedAt'),'warnings':response.get('warnings',[]),'taskId':response['data'].get('task_id'),'coverage':{'expectedPages':meta['pages'],'receivedPages':sorted(meta['pages'][i] for i in seen),'complete':len(seen)==len(meta['pages'])}}
-(folder/'paper.json').write_text(json.dumps(paper,ensure_ascii=False,indent=2)); print(json.dumps({'blocks':len(blocks),'images':sum(bool(b.get('asset')) for b in blocks)}))
+(folder/'paper.json').write_text(json.dumps(paper,ensure_ascii=False,indent=2),encoding="utf-8"); print(json.dumps({'blocks':len(blocks),'images':sum(bool(b.get('asset')) for b in blocks)}))

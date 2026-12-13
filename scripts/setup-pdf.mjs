@@ -7,9 +7,14 @@ function run(binary, args) {
   if (r.error) throw r.error;
   if (r.status !== 0) process.exit(r.status || 1);
 }
-if (!existsSync(resolve(root, ".venv/bin/python")))
-  run(process.env.PYTHON_BIN || "python3", ["-m", "venv", ".venv"]);
-run(resolve(root, ".venv/bin/python"), [
+const python = resolve(root, process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python");
+if (process.argv.includes("--test")) {
+  run(python, ["-X", "utf8", "tests/test_pdf_batches.py"]);
+  process.exit(0);
+}
+if (!existsSync(python))
+  run(process.env.PYTHON_BIN || (process.platform === "win32" ? "python" : "python3"), ["-m", "venv", ".venv"]);
+run(python, [
   "-m",
   "pip",
   "install",

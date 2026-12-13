@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 // Explicit, non-destructive import of an already parsed paper; never copy chats.
 import {
   readFileSync,
@@ -21,7 +22,7 @@ if (
   throw Error("Expected a complete parsed paper");
 const root =
   process.argv[3] ||
-  join(process.env.HOME, "Documents/PaperReadingWorkbench/v2");
+  join(homedir(), "Documents/PaperReadingWorkbench/v2");
 const target = join(root, "papers", paper.id);
 if (existsSync(target))
   throw Error("Paper already exists. Existing data was not changed.");

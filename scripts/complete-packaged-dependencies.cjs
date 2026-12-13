@@ -7,7 +7,8 @@ module.exports = async function completePackagedDependencies(context) {
   const root = context.packager.projectDir;
   const resources = context.packager.getResourcesDir(context.appOutDir);
   const app = path.join(resources, 'app');
-  const packages = execFileSync('npm', ['ls', '--omit=dev', '--all', '--parseable'], {
+  const npm = process.env.npm_execpath;
+  const packages = execFileSync(npm ? process.execPath : 'npm', [...(npm ? [npm] : []), 'ls', '--omit=dev', '--all', '--parseable'], {
     cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024
   }).trim().split(/\r?\n/);
   for (const source of packages) {

@@ -1,0 +1,80 @@
+name: Windows preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/reading-flow]
+    paths:
+      - '.github/workflows/windows-preview.yml'
+      - 'electron/**'
+      - 'server/**'
+      - 'src/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package*.json'
+      - 'tsconfig*.json'
+      - 'vite.config.*'
+
+permissions:
+  contents: read
+concurrency:
+  group: windows-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Check reading, downloads and persistence
+        run: node --test tests/reading-flow.test.mjs tests/paper-download.test.mjs tests/usage.test.mjs tests/nota-relay.test.mjs tests/nota-gateway.test.mjs
+      - name: Build x64 installer with local PDF runtime
+        run: npm run build:win
+      - name: Run PDF tests against the embedded interpreter
+        run: '& .\release\win-unpacked\resources\python\python.exe -B -X utf8 tests\test_pdf_batches.py'
+      - name: Install and launch the actual app
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem release\Nota-*-windows-x64.exe)
+          if ($installer.Count -ne 1) { throw 'Expected one installer' }
+          $destination = Join-Path $env:RUNNER_TEMP 'Nota Installed'
+          $proc = Start-Process -FilePath $installer[0].FullName -ArgumentList "/S /D=$destination" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Installer failed ($($proc.ExitCode))" }
+          $env:NOTA_SMOKE_DEPS = Join-Path $env:RUNNER_TEMP 'smoke'
+          npm install --prefix $env:NOTA_SMOKE_DEPS --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
+          node scripts/smoke-desktop.mjs "$destination\Nota.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop smoke test failed' }
+          $hash = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($installer[0].Name)" | Set-Content -Encoding ascii release\SHA256SUMS.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: Windows-checks
+          path: release/smoke-*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Nota-windows-x64
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+          path: |
+            release/Nota-*-windows-x64.exe
+            release/SHA256SUMS.txt

@@ -1,3 +1,4 @@
+import { shortcut } from "./shortcut";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { command } from "./api";
@@ -162,7 +163,7 @@ export function MarginCard({ note, paperId, active, onSelect, onDismiss, onPrevi
             e.preventDefault(); void sendReply();
           }
         }} />
-      <button type="submit" className="comment-save" aria-label="发送回复" title="发送回复（⌘ / Ctrl + Enter）" disabled={saving || !draft.trim()}><Icon name="arrow" size={14} /></button>
+      <button type="submit" className="comment-save" aria-label="发送回复" title={`发送回复（${shortcut("Enter")}）`} disabled={saving || !draft.trim()}><Icon name="arrow" size={14} /></button>
       {error && <small role="alert">{error}</small>}
     </form>}
   </section>;

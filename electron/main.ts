@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, dialog } from "electron";
+import { app, BrowserWindow, shell, dialog, Menu } from "electron";
 import { spawn, ChildProcess } from "child_process";
 import * as path from "path";
 
@@ -6,6 +6,7 @@ let service: ChildProcess | null = null;
 let window: BrowserWindow | null = null;
 let address = "";
 let quitting = false;
+const windows = process.platform === "win32";
 const preview = app.getName() === "Nota Preview";
 app.setName(preview ? "Nota Preview" : "Nota");
 const locked = app.requestSingleInstanceLock();
@@ -21,6 +22,7 @@ function openWindow() {
     return;
   }
   window = new BrowserWindow({
+    ...(windows ? { icon: path.join(app.getAppPath(), "dist/assets/nota-macos-icon.png") } : {}),
     width: 1400,
     height: 940,
     minWidth: 900,
@@ -72,14 +74,17 @@ async function startService() {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PORT: "0",
-    PATH: [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin"]
-      .filter(Boolean)
-      .join(path.delimiter),
+    // Keep the original Windows Path key. Two differently cased keys cause
+    // child processes to lose part of the executable search path.
+    ...(windows ? {} : { PATH: [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(path.delimiter) }),
   };
-  if (preview && !env.PAPER_DATA_DIR) env.PAPER_DATA_DIR = path.join(app.getPath("userData"), "v2");
+  if (windows && app.isPackaged && !env.PAPER_PYTHON)
+    env.PAPER_PYTHON = path.join(process.resourcesPath, "python", "python.exe");
+  if ((preview || windows) && !env.PAPER_DATA_DIR) env.PAPER_DATA_DIR = path.join(app.getPath("userData"), "v2");
   delete env["ELECTRON_RUN_AS_NODE"];
   service = spawn(node, [path.join(root, "server/server.mjs")], {
     cwd: root,
+    windowsHide: true,
     env,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
@@ -122,13 +127,17 @@ async function startService() {
 if (locked)
   app.whenReady().then(async () => {
     try {
+      if (windows) {
+        app.setAppUserModelId("com.paper-reading.workbench");
+        Menu.setApplicationMenu(null);
+      }
       app.dock?.setIcon(path.join(app.getAppPath(), "dist/assets/nota-macos-icon.png"));
       await startService();
       openWindow();
     } catch (e) {
       dialog.showErrorBox(
         "Unable to start workbench",
-        String(e) + "\n请检查依赖安装，或运行 npm run setup:pdf。",
+        String(e) + (app.isPackaged ? "\n请重新安装 Nota，已有论文将保留。" : "\n请检查依赖安装，或运行 npm run setup:pdf。"),
       );
       app.quit();
     }
@@ -153,7 +162,10 @@ app.on("before-quit", (event) => {
       console.warn("Reading position flush:", String(e));
     }
     service!.once("exit", () => app.quit());
-    service!.kill("SIGTERM");
+    // SIGTERM kills Windows processes immediately. Ask the service to
+    // save its state, release its lock and stop its own children first.
+    if (service!.connected) service!.send({ type: "shutdown" }, () => {});
+    else service!.kill("SIGTERM");
     setTimeout(() => {
       service?.kill("SIGKILL");
       app.quit();

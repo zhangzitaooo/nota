@@ -13,3 +13,6 @@ npm-cache/
 *.key
 agent-gateway.json
 nota-agent-access*.json
+
+.windows-runtime/
+release/

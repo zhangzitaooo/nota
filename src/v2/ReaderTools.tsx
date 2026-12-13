@@ -1,3 +1,4 @@
+import { shortcut } from "./shortcut";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Paper, Annotation, ReadingMode, ReadingPosition, Segment } from "./types";
 import { quoteText } from "./types";
@@ -36,7 +37,7 @@ export function ReaderTools({ paper, page, previous, onBack, onJump, pane, toggl
   return <>
     {previous && <button className="return-place" onClick={onBack} title="返回跳转前的位置"><Icon name="back" size={15}/>回到第 {previous.page} 页</button>}
     <div className="jump-page" ref={root}>
-      <button ref={pageButton} title="跳到原文页码  ⌘G" aria-label={`当前第 ${page} 页，跳转页码`} aria-expanded={target !== null}
+      <button ref={pageButton} title={`跳到原文页码  ${shortcut("G")}`} aria-label={`当前第 ${page} 页，跳转页码`} aria-expanded={target !== null}
         onClick={() => target === null ? edit() : setTarget(null)}>{page} <span>/ {total} 页</span></button>
       {target !== null && <form className="page-entry" onSubmit={e => {
         e.preventDefault();
@@ -51,7 +52,7 @@ export function ReaderTools({ paper, page, previous, onBack, onJump, pane, toggl
         {error && <small role="alert">{error}</small>}
       </form>}
     </div>
-    <button title="查找原文和译文  ⌘F" aria-label="文内查找" aria-expanded={pane === "find"} onClick={() => toggle("find")}><Icon name="search" size={17}/></button>
+    <button title={`查找原文和译文  ${shortcut("F")}`} aria-label="文内查找" aria-expanded={pane === "find"} onClick={() => toggle("find")}><Icon name="search" size={17}/></button>
     <button title="批注与高亮" aria-label="批注与高亮" aria-expanded={pane === "notes"} onClick={() => toggle("notes")}>
       <Icon name="note" size={17}/>{count || null}
     </button>

@@ -1,3 +1,4 @@
+import { shortcut } from "./shortcut";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { assetUrl } from "./api";
 import { LibraryMascot } from "./LibraryMascot";
@@ -127,7 +128,7 @@ export function LibraryHome({ state, opening, error, onOpen, onImport, onTask, o
         <span className="nota-wordmark"><LibraryMascot />Nota</span>
         <div className="library-tools">
           <button className="discover-link" disabled={blocked} onClick={() => onImport(query.trim())}><Icon name="search" size={16}/>找论文</button>
-          {!firstVisit && <button className="home-import" title="导入论文  ⌘O" onClick={() => onImport()} disabled={blocked}><Icon name="plus" size={16} />导入论文</button>}
+          {!firstVisit && <button className="home-import" title={`导入论文  ${shortcut("O")}`} onClick={() => onImport()} disabled={blocked}><Icon name="plus" size={16} />导入论文</button>}
           <button className="library-settings" aria-label="设置" title="设置" onClick={onAgent}><Icon name="settings" size={22} /></button>
         </div>
       </header>
@@ -162,7 +163,7 @@ export function LibraryHome({ state, opening, error, onOpen, onImport, onTask, o
                     else if (!filtered.length && /^https?:|^(arxiv:)?\d{4}\.\d{4,5}/i.test(query.trim())) onImport(query.trim());
                   }
                 }} />
-              {query ? <button aria-label="清空关键词" onClick={() => setQuery("")}><Icon name="close" size={14}/></button> : <kbd>⌘K</kbd>}
+              {query ? <button aria-label="清空关键词" onClick={() => setQuery("")}><Icon name="close" size={14}/></button> : <kbd>{shortcut("K")}</kbd>}
             </label>
             <label className="sort-papers"><Icon name="sort" size={17}/>
               <select aria-label="论文排序" value={sort} onChange={e => setSort(e.target.value)}>

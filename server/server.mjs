@@ -30,6 +30,7 @@ import {
   existsSync,
   unlinkSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, join, extname } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -37,7 +38,7 @@ import { randomUUID } from "node:crypto";
 const root = dirname(fileURLToPath(import.meta.url));
 const dataDir =
   process.env.PAPER_DATA_DIR ||
-  join(process.env.HOME, "Documents/PaperReadingWorkbench/v2");
+  join(homedir(), "Documents/PaperReadingWorkbench/v2");
 const questionQuota = createQuestionQuota(dataDir);
 const webDir = resolve(root, "../dist");
 const settingsPath = join(dataDir, "settings.json");
@@ -1074,7 +1075,10 @@ if (process.send)
 const heartbeat = setInterval(() => {
   updates.heartbeat();
 }, 15000);
+let closing = false;
 function shutdown() {
+  if (closing) return;
+  closing = true;
   void closeGatewayRelays();
   persist();
   importer.close();
@@ -1085,6 +1089,10 @@ function shutdown() {
   updates.close();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
+}
+if (process.send) {
+  process.on("message", message => { if (message?.type === "shutdown") shutdown(); });
+  process.on("disconnect", shutdown);
 }
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
