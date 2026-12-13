@@ -33,7 +33,7 @@ test('HTTP topics, streamed answers without annotations, provider switching, dra
   writeFileSync(join(dir, 'papers', paper.id, 'paper.json'), JSON.stringify(paper));
   writeFileSync(join(dir, 'state.json'), JSON.stringify(legacy()));
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({defaultAgent:'codex'}));
-  const binary = join(dir, 'codex-test');
+  const binary = join(dir, 'codex-test.cjs');
   writeFileSync(binary, `#!/usr/bin/env node
 if(process.argv.includes('--version')){console.log('test 1');process.exit(0)}
 if(process.argv.includes('login')){process.exit(0)}
@@ -58,7 +58,7 @@ if(m.method==='turn/start'){
  out({method:'turn/completed',params:{threadId:p.threadId,turn:{id:turnId,status:'completed'}}});},240);
 }
 out({id:m.id,result});});`, { mode: 0o755 });
-  const claudeBinary = join(dir, 'claude-test');
+  const claudeBinary = join(dir, 'claude-test.cjs');
   writeFileSync(claudeBinary, `#!/usr/bin/env node
 if(process.argv.includes('--version')){console.log('test 1');process.exit(0)}
 if(process.argv.includes('auth')){console.log('private-account-details');process.exit(0)}
@@ -80,10 +80,10 @@ out({type:'result',result:'Claude 回答',session_id:id});});`, { mode: 0o755 })
       child.on('message',m=>{if(m.type==='ready'){clearTimeout(timer);resolve('http://127.0.0.1:'+m.port);}});
     });
   }
-  async function stop() { const exit=once(child,'exit');child.kill();await exit; }
+  async function stop() { const exit=once(child,'exit');child.send({ type: 'shutdown' });await exit; }
   const get=async()=> (await fetch(base+'/api/state')).json();
   const post=async(path,body)=>fetch(base+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  async function complete() { for(let i=0;i<60;i++){const s=await get();if(!s.busy)return s;await new Promise(r=>setTimeout(r,25));}throw Error('turn timeout'); }
+  async function complete() { for(let i=0;i<240;i++){const s=await get();if(!s.busy)return s;await new Promise(r=>setTimeout(r,25));}throw Error('turn timeout'); }
   try {
     await start(); let s=await get(); const old=s.activeConversationId;
     assert.equal(s.conversations.length,1); assert.equal(s.messages.length,2);

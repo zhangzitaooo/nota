@@ -45,11 +45,19 @@ try {
         await page.getByLabel('指定页码').fill('1,3');
         await page.getByRole('button', { name: '导入并解析' }).click();
       }
-      await page.waitForSelector('.home-title-line button:enabled');
-      await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).paper.pages.length === 2);
-      const paper = await page.evaluate(async () => (await (await fetch('/api/state')).json()).paper);
-      assert.deepEqual(paper.pages, [1, 3]);
-      await page.locator('.home-title-line button').first().click();
+      // A pending import already has a row. Wait for the parsing service
+      // to finish before asserting the persisted physical page numbers.
+      const deadline = Date.now() + 30000;
+      while (true) {
+        const snapshot = await page.evaluate(async () => (await fetch('/api/state')).json());
+        if (snapshot.importJob?.error) throw Error(snapshot.importJob.error);
+        if (snapshot.paper.pages.length || Date.now() >= deadline) {
+          assert.deepEqual(snapshot.paper.pages, [1, 3]);
+          break;
+        }
+        await delay(200);
+      }
+      await page.locator('.feature-resume:enabled').click();
       await page.waitForSelector('.document [data-block]');
       await page.keyboard.press('Control+f');
       await page.getByLabel('搜索原文和译文').fill('中文测试');

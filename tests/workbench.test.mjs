@@ -164,7 +164,7 @@ test("HTTP writes, origin guards, and restart preserve the actual saved annotati
   }
   async function stop() {
     const exited = once(child, "exit");
-    child.kill();
+    child.send({ type: 'shutdown' });
     await exited;
   }
   try {
@@ -316,9 +316,13 @@ test("agent readiness distinguishes missing, signed-out and authenticated withou
   const dir = mkdtempSync(join(tmpdir(), "paper-agent-test-"));
   try {
     assert.deepEqual(await agentStatus(join(dir, "missing")), { installed: false, signedIn: false });
-    const binary = join(dir, "codex-fixture");
+    const binary = join(dir, "codex-fixture.cjs");
     for (const code of [1, 0]) {
-      writeFileSync(binary, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 'codex-test 1'; exit 0; fi\necho 'private-account-output' >&2\nexit ${code}\n`, { mode: 0o755 });
+      writeFileSync(binary, `
+if (process.argv.includes('--version')) { console.log('codex-test 1'); process.exit(0); }
+console.error('private-account-output');
+process.exit(${code});
+`);
       const status = await agentStatus(binary);
       assert.deepEqual(status, { installed: true, signedIn: code === 0, version: "codex-test 1" });
       assert(!JSON.stringify(status).includes("private-account-output"));

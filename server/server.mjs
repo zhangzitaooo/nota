@@ -1,3 +1,4 @@
+import { agentLaunch } from './agent-launch.mjs';
 import { pageSelection } from "./page-selection.mjs";
 import { createSearch } from "./discovery.mjs";
 import { createReaderStream } from "./reader-stream.mjs";
@@ -339,10 +340,11 @@ async function connect(config = activeConversation()) {
     state.connection = "connecting";
     state.error = null;
     broadcast();
+    const launch = agentLaunch("codex");
     const proc = spawn(
-      process.env.CODEX_BIN || "codex",
-      ["app-server", "--stdio"],
-      { cwd: activeEnvironment?.cwd || root, stdio: ["pipe", "pipe", "pipe"] },
+      launch.bin,
+      [...launch.prefix, "app-server", "--stdio"],
+      { cwd: activeEnvironment?.cwd || root, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
     );
     child = proc;
     const stderr = [];

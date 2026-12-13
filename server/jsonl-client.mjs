@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 export class JsonlClient {
   constructor(command, args, options = {}) {
     this.pending = new Map(); this.seq = 0; this.closed = false;
-    this.proc = spawn(command, args, { cwd: options.cwd, env: options.env || process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.proc = spawn(command, args, { windowsHide: true, cwd: options.cwd, env: options.env || process.env, stdio: ['pipe', 'pipe', 'pipe'] });
     this.proc.stdin.on('error', () => {});
     this.proc.stderr.on('data', () => {}); // Never echo credentials or arbitrary runtime output.
     createInterface({ input: this.proc.stdout }).on('line', line => {

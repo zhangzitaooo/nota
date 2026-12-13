@@ -20,7 +20,7 @@ permissions:
   contents: read
 concurrency:
   group: windows-preview-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   windows:
@@ -41,9 +41,9 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install locked dependencies
-        run: npm ci --no-audit --no-fund
+        run: npm ci --no-audit --no-fund --prefer-offline
       - name: Check reading, downloads and persistence
-        run: node --test tests/reading-flow.test.mjs tests/paper-download.test.mjs tests/usage.test.mjs tests/nota-relay.test.mjs tests/nota-gateway.test.mjs
+        run: node --test tests/reading-flow.test.mjs tests/workbench.test.mjs tests/conversations.test.mjs tests/paper-download.test.mjs tests/usage.test.mjs tests/nota-relay.test.mjs tests/nota-gateway.test.mjs
       - name: Build x64 installer with local PDF runtime
         run: npm run build:win
       - name: Run PDF tests against the embedded interpreter
@@ -61,6 +61,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
           node scripts/smoke-desktop.mjs "$destination\Nota.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Desktop smoke test failed' }
+          $env:PAPER_DSH_CLI = "$destination\resources\app\node_modules\@deepseek-ai\dsh\lib\bin.js"
+          $env:PAPER_DSH_NODE_BIN = "$destination\resources\app\node_modules\node\bin\node.exe"
+          & $env:PAPER_DSH_NODE_BIN --test tests/translation.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged translation test failed' }
           $hash = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLower()
           "$hash  $($installer[0].Name)" | Set-Content -Encoding ascii release\SHA256SUMS.txt
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

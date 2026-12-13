@@ -1,3 +1,4 @@
+import { agentLaunch } from './agent-launch.mjs';
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { inspectWorkBuddy } from './workbuddy.mjs';
@@ -8,11 +9,12 @@ import { delimiter, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 const exec = promisify(execFile);
 
-export async function agentStatus(binary = process.env.CODEX_BIN || "codex") {
-  const options = { timeout: 8000, maxBuffer: 16384 };
+export async function agentStatus(binary) {
+  const launch = agentLaunch("codex", binary);
+  const options = { windowsHide: true, timeout: 8000, maxBuffer: 16384 };
   let version;
   try {
-    const result = await exec(binary, ["--version"], options);
+    const result = await exec(launch.bin, [...launch.prefix, "--version"], options);
     version = result.stdout.trim().slice(0, 120);
   } catch (e) {
     if (e.code === "ENOENT") return { installed: false, signedIn: false };
@@ -20,7 +22,7 @@ export async function agentStatus(binary = process.env.CODEX_BIN || "codex") {
   }
   try {
     // Return only the exit status; never expose account or credential output.
-    await exec(binary, ["login", "status"], options);
+    await exec(launch.bin, [...launch.prefix, "login", "status"], options);
     return { installed: true, signedIn: true, version };
   } catch (e) {
     if (e.code === 1) return { installed: true, signedIn: false, version };
@@ -45,11 +47,12 @@ export async function providerStatus(id, dataDir) {
     return { installed, signedIn };
   }
   if (id !== 'claude') throw Error('暂不支持此 Agent');
-  const options = { timeout: 8000, maxBuffer: 16384 };
+  const launch = agentLaunch('claude');
+  const options = { windowsHide: true, timeout: 8000, maxBuffer: 16384 };
   let version;
-  try { version = (await exec(process.env.CLAUDE_BIN || 'claude', ['--version'], options)).stdout.trim().slice(0,120); }
+  try { version = (await exec(launch.bin, [...launch.prefix, '--version'], options)).stdout.trim().slice(0,120); }
   catch (e) { if (e.code === 'ENOENT') return { installed: false, signedIn: false }; throw Error('无法检测 Claude Code'); }
-  try { await exec(process.env.CLAUDE_BIN || 'claude', ['auth','status'], options); return { installed: true, signedIn: true, version }; }
+  try { await exec(launch.bin, [...launch.prefix, 'auth','status'], options); return { installed: true, signedIn: true, version }; }
   catch(e) { if (e.code === 1) return { installed: true, signedIn: false, version }; throw Error('无法检测 Claude Code 登录状态'); }
 }
 // Detect user installations without starting an agent or reading its credentials.
@@ -61,7 +64,7 @@ async function isInstalled(id) {
   };
   const { bin, override, app } = specs[id];
   const dirs = [...(process.env.PATH || '').split(delimiter).filter(Boolean), join(homedir(), '.local/bin')];
-  const candidates = dirs.map(dir => join(dir, bin));
+  const candidates = dirs.map(dir => join(dir, process.platform === "win32" ? bin + ".exe" : bin));
   if (app && process.platform === 'darwin') {
     candidates.push(join('/Applications', app), join(homedir(), 'Applications', app));
   }

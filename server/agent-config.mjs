@@ -1,3 +1,4 @@
+import { agentLaunch } from './agent-launch.mjs';
 import { inspectWorkBuddy } from './workbuddy.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, linkSync, unlinkSync } from 'node:fs';
@@ -67,7 +68,8 @@ export async function modelCatalog(provider, dir, refresh = false) {
   if (!refresh && cache.get(provider)?.expires > Date.now()) return cache.get(provider).value;
   let models;
   if (provider === 'codex') {
-    const client = new JsonlClient(process.env.CODEX_BIN || 'codex', ['app-server', '--stdio']);
+    const launch = agentLaunch('codex');
+    const client = new JsonlClient(launch.bin, [...launch.prefix, 'app-server', '--stdio']);
     try {
       await client.request('initialize', { clientInfo: { name: 'nota_models', version: '1.0' }, capabilities: { experimentalApi: true } });
       client.send({ method: 'initialized', params: {} });
@@ -80,7 +82,8 @@ export async function modelCatalog(provider, dir, refresh = false) {
   } else if (provider === 'workbuddy') {
     models = (await inspectWorkBuddy()).models;
   } else if (provider === 'claude') {
-    const client = new JsonlClient(process.env.CLAUDE_BIN || 'claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources', 'user', '--settings', '{"disableAllHooks":true}']);
+    const launch = agentLaunch('claude');
+    const client = new JsonlClient(launch.bin, [...launch.prefix, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources', 'user', '--settings', '{"disableAllHooks":true}']);
     try {
       const result = await client.request('initialize', {}, 20000, true);
       models = (result.models || result.supportedModels || []).map(m => ({ id: m.value, name: m.displayName || m.value, resolvedModel: m.resolvedModel,

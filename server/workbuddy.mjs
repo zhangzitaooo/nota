@@ -9,6 +9,14 @@ export function workBuddyLaunch() {
   const env = { ...process.env, CODEBUDDY_FORCE_LITE_WB_BUNDLE: '1',
     WORKBUDDY_CONFIG_DIR: process.env.WORKBUDDY_CONFIG_DIR || join(homedir(), '.workbuddy') };
   if (process.env.WORKBUDDY_BIN) return { bin: process.env.WORKBUDDY_BIN, prefix: [], env };
+  if (process.platform === 'win32') {
+    const dirs = [process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs'), process.env.ProgramFiles].filter(Boolean);
+    for (const dir of dirs) {
+      const entry = join(dir, 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy');
+      if (existsSync(entry)) return { bin: process.execPath, prefix: [entry], env };
+    }
+    return null;
+  }
   const scripts = ['/Applications', join(homedir(), 'Applications')].map(dir =>
     join(dir, 'WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy'));
   const script = scripts.find(existsSync);
@@ -23,7 +31,7 @@ export async function inspectWorkBuddy() {
   if (!launch) return { installed: false, signedIn: false, models: [] };
   try {
     const { stdout } = await exec(launch.bin, [...launch.prefix, '--help'], {
-      env: launch.env, timeout: 12000, maxBuffer: 256 * 1024
+      env: launch.env, windowsHide: true, timeout: 12000, maxBuffer: 256 * 1024
     });
     const options = stdout.split('\n').find(line => /^\s*--model <model>/.test(line)) || '';
     const ids = [...new Set(options.match(/custom-local:[^,\s)]+/g) || [])];

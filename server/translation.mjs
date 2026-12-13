@@ -1,3 +1,4 @@
+import { agentLaunch } from './agent-launch.mjs';
 import {recordUsage,nativeUsage,recordCodexUsage,finishNativeUsage,recordApplicationOutcome} from './usage.mjs';
 import { runClaude, runWorkBuddy } from "./claude.mjs";
 import { DeepSeekRuntime } from './deepseek.mjs';
@@ -107,10 +108,11 @@ class CodexTranslator {
     });
   }
   async open() {
+    const launch = agentLaunch("codex");
     this.proc = spawn(
-      process.env.CODEX_BIN || "codex",
-      ["app-server", "--stdio"],
-      { cwd: this.root, stdio: ["pipe", "pipe", "pipe"] },
+      launch.bin,
+      [...launch.prefix, "app-server", "--stdio"],
+      { cwd: this.root, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
     );
     this.proc.stderr.resume();
     const die = (e) => {

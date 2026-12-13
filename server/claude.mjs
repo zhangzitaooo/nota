@@ -1,3 +1,4 @@
+import { agentLaunch } from './agent-launch.mjs';
 import { workBuddyLaunch } from './workbuddy.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -14,7 +15,7 @@ function runNativeSession({ workBuddy = false, cwd, instructions, text, images =
   model, effort, mcp, readDir, approve = async () => false }) {
   const id = sessionId || randomUUID();
   const name = workBuddy ? 'WorkBuddy' : 'Claude Code';
-  const launch = workBuddy ? workBuddyLaunch() : { bin: process.env.CLAUDE_BIN || 'claude', prefix: [], env: process.env };
+  const launch = workBuddy ? workBuddyLaunch() : agentLaunch('claude');
   if (!launch) return Promise.reject(Error('未找到 WorkBuddy'));
   const args = [...launch.prefix, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages',
@@ -31,7 +32,7 @@ function runNativeSession({ workBuddy = false, cwd, instructions, text, images =
     ...(ephemeral ? ['--no-session-persistence'] : sessionId ? ['--resume', sessionId] : ['--session-id', id]),
     ...(schema && !workBuddy ? ['--json-schema', JSON.stringify(schema)] : [])];
   const content = [{ type: 'text', text }, ...images.map(path => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: readFileSync(path).toString('base64') } }))];
-  const proc = spawn(launch.bin, args, { cwd, env: launch.env, stdio: ['pipe','pipe','pipe'] });
+  const proc = spawn(launch.bin, args, { cwd, env: launch.env, windowsHide: true, stdio: ['pipe','pipe','pipe'] });
   onSpawn(proc);
   return new Promise((resolve, reject) => {
     let result, error, stderr = '', settled = false;
