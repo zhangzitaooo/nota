@@ -19,8 +19,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-preview-${{ github.ref }}
-  cancel-in-progress: false
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows:
@@ -48,31 +48,12 @@ jobs:
         run: npm run build:win
       - name: Run PDF tests against the embedded interpreter
         run: '& .\release\win-unpacked\resources\python\python.exe -B -X utf8 tests\test_pdf_batches.py'
-      - name: Install and launch the actual app
-        shell: pwsh
+      - name: Calculate installer digest
         run: |
           $installer = @(Get-ChildItem release\Nota-*-windows-x64.exe)
           if ($installer.Count -ne 1) { throw 'Expected one installer' }
-          $destination = Join-Path $env:RUNNER_TEMP 'Nota Installed'
-          $proc = Start-Process -FilePath $installer[0].FullName -ArgumentList "/S /D=$destination" -Wait -PassThru
-          if ($proc.ExitCode -ne 0) { throw "Installer failed ($($proc.ExitCode))" }
-          $env:NOTA_SMOKE_DEPS = Join-Path $env:RUNNER_TEMP 'smoke'
-          npm install --prefix $env:NOTA_SMOKE_DEPS --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
-          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
-          node scripts/smoke-desktop.mjs "$destination\Nota.exe"
-          if ($LASTEXITCODE -ne 0) { throw 'Desktop smoke test failed' }
-          $env:PAPER_DSH_CLI = "$destination\resources\app\node_modules\@deepseek-ai\dsh\lib\bin.js"
-          $env:PAPER_DSH_NODE_BIN = "$destination\resources\app\node_modules\node\bin\node.exe"
-          & $env:PAPER_DSH_NODE_BIN --test tests/translation.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged translation test failed' }
           $hash = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLower()
           "$hash  $($installer[0].Name)" | Set-Content -Encoding ascii release\SHA256SUMS.txt
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: always()
-        with:
-          name: Windows-checks
-          path: release/smoke-*.png
-          if-no-files-found: ignore
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Nota-windows-x64
@@ -82,3 +63,37 @@ jobs:
           path: |
             release/Nota-*-windows-x64.exe
             release/SHA256SUMS.txt
+      - name: Install on the Windows runner
+        timeout-minutes: 15
+        run: |
+          $installer = Get-ChildItem release\Nota-*-windows-x64.exe
+          $destination = Join-Path $env:RUNNER_TEMP 'NotaInstalled'
+          "NOTA_INSTALLED=$destination" >> $env:GITHUB_ENV
+          $proc = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$destination" -PassThru
+          while (-not $proc.WaitForExit(30000)) {
+            $count = (Get-ChildItem $destination -File -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count
+            Write-Host "Installation in progress ($count files)"
+          }
+          if ($proc.ExitCode -ne 0) { throw "Installer failed ($($proc.ExitCode))" }
+          if (-not (Test-Path "$destination\Nota.exe")) { throw 'Nota.exe missing after setup' }
+      - name: Open, import and restart installed app
+        timeout-minutes: 4
+        run: |
+          $env:NOTA_SMOKE_DEPS = Join-Path $env:RUNNER_TEMP 'smoke'
+          npm install --prefix $env:NOTA_SMOKE_DEPS --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
+          node scripts/smoke-desktop.mjs "$env:NOTA_INSTALLED\Nota.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop smoke test failed' }
+      - name: Exercise bundled translation with a local model fixture
+        timeout-minutes: 3
+        run: |
+          $env:PAPER_DSH_CLI = "$env:NOTA_INSTALLED\resources\app\node_modules\@deepseek-ai\dsh\lib\bin.js"
+          $env:PAPER_DSH_NODE_BIN = "$env:NOTA_INSTALLED\resources\app\node_modules\node\bin\node.exe"
+          & $env:PAPER_DSH_NODE_BIN --test tests/translation.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged translation test failed' }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: Windows-checks
+          path: release/smoke-*.png
+          if-no-files-found: ignore
